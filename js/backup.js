@@ -206,6 +206,17 @@ function renderBackupInfo(){
    A copia perdedora e guardada por guardarConflito() (auth.js). Guardar sem dar um
    jeito de recuperar seria inutil, entao aqui ela vira um .sql igual ao do backup
    normal - o mesmo arquivo que importBackup() ja sabe ler. */
+function renderDupPanel(){
+  const painel = document.getElementById('dup-panel');
+  if(!painel || typeof duplicatasDeCompromisso !== 'function') return;
+  const dups = duplicatasDeCompromisso();
+  painel.hidden = !dups.length;
+  if(!dups.length) return;
+  const quantas = dups.reduce((n,d)=> n + d.saem.length, 0);
+  const meses = [...new Set(dups.map(d=>d.mes))].map(monthLabel);
+  const info = document.getElementById('dup-info');
+  if(info) info.textContent = `${quantas} duplicata(s) em ${meses.length} mês(es): ${meses.slice(0,6).join(', ')}${meses.length>6?'…':''}.`;
+}
 function renderConflitoPanel(){
   const painel = document.getElementById('conflito-panel');
   if(!painel) return;

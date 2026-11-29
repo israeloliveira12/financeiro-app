@@ -482,6 +482,16 @@
         <div class="kv"><span>Cartões cadastrados</span><span id="info-cards"></span></div>
       </div>
 
+      <div class="panel" id="dup-panel" hidden>
+        <h2>Lançamentos duplicados</h2>
+        <p class="panel-hint">Um mesmo compromisso aparecendo duas vezes no mesmo mês. Acontecia ao mover um compromisso de categoria, antes da correção — a causa já foi resolvida, isto limpa o que ficou.</p>
+        <div class="kv">
+          <span id="dup-info"></span>
+          <button class="btn danger" onclick="limparDuplicatas()" style="flex-shrink:0;">Remover duplicatas</button>
+        </div>
+        <p class="small" style="margin-top:8px;">Fica sempre a cópia com mais histórico: a que você já mudou de status ou pagou. Tem "Desfazer" por 7 segundos.</p>
+      </div>
+
       <div class="panel" id="conflito-panel" hidden>
         <h2>Versao guardada por conflito</h2>
         <p class="panel-hint">Dois aparelhos alteraram os dados antes de conversarem entre si. O app ficou com a versao mais recente e guardou a outra aqui, em vez de descartar.</p>

@@ -398,8 +398,12 @@ function aplicarMoverCategoria(kind, id){
   irmas.forEach(x=> moverUm(x.mes, x.cat, x.e, novaCat));
 
   const quantos = 1 + irmas.length;
-  logAudit('Edição', `"${e.desc}" movido de ${CAT_LABEL_UM[kind]} para ${CAT_LABEL_UM[novaCat]}`
-    + (quantos > 1 ? ` em ${quantos} meses (${monthLabel(currentMonth)} em diante).` : ` em ${monthLabel(currentMonth)}.`));
+  /* Com compromisso e escopo "todas", dizer so "em Novembro" mentiria: o que mudou
+     foi o compromisso, e todos os meses futuros nascem na categoria nova. */
+  const alcance = (commit && escopo === 'todas')
+    ? ` em ${quantos} mês(es) e no próprio compromisso — os próximos passam a nascer em ${CAT_LABEL_UM[novaCat]}.`
+    : (quantos > 1 ? ` em ${quantos} meses (${monthLabel(currentMonth)} em diante).` : ` em ${monthLabel(currentMonth)}.`);
+  logAudit('Edição', `"${e.desc}" movido de ${CAT_LABEL_UM[kind]} para ${CAT_LABEL_UM[novaCat]}` + alcance);
   closeModal();
   save(); renderAll();
   showUndoToast(`${quantos} lançamento(s) movido(s) para ${CAT_LABEL_UM[novaCat]}.`, ()=>{
@@ -448,7 +452,14 @@ function openEntryEditModal(kind, id){
           <p class="small" style="margin-top:8px;">Meses anteriores nunca mudam. "Aplicar" vale só para o reajuste.</p>
         </div>` : '';
   /* Mover categoria so faz sentido entre despesas: receita e outra natureza, e
-     trocar receita<->despesa viraria um lancamento com o sinal errado nas contas. */
+     trocar receita<->despesa viraria um lancamento com o sinal errado nas contas.
+
+     A escolha de escopo aparece quando ha irmas materializadas OU quando o
+     lancamento vem de compromisso. O "ou" nao e redundancia: compromisso MENSAL
+     gera os meses sob demanda, entao um compromisso que se repete pra sempre
+     podia nao ter nenhum mes futuro criado ainda - e a tela dizia "nao se repete"
+     e aplicava "so este mes" sem perguntar. Foi assim que um move virou um
+     lancamento orfao na pratica. */
   const irmas = kind === 'income' ? [] : irmasFuturas(e, currentMonth);
   const catSection = kind === 'income' ? '' : `
         <div class="modal-section">
@@ -457,12 +468,14 @@ function openEntryEditModal(kind, id){
             <div><label for="em-cat">Categoria</label><select id="em-cat">${EXPENSE_CATS.map(c=>`<option value="${esc(c)}" ${c===kind?'selected':''}>${esc(CAT_LABEL_UM[c])}</option>`).join('')}</select></div>
             <div class="btn-wrap"><button class="btn" onclick="aplicarMoverCategoria('${esc(kind)}','${esc(id)}')">Mover</button></div>
           </div>
-          ${irmas.length ? `
+          ${(linkedCommitment || irmas.length) ? `
           <div class="em-escopo">
             <label class="em-pick"><input type="radio" name="em-cat-escopo" value="uma" checked> Só este mês (${esc(monthLabel(currentMonth))})</label>
-            <label class="em-pick"><input type="radio" name="em-cat-escopo" value="todas"> Este e as outras ${esc(irmas.length)} parcela(s), até ${esc(monthLabel(irmas[irmas.length-1].mes))}</label>
+            <label class="em-pick"><input type="radio" name="em-cat-escopo" value="todas"> ${linkedCommitment
+                ? 'Este mês e todos os próximos'
+                : `Este e as outras ${esc(irmas.length)} parcela(s), até ${esc(monthLabel(irmas[irmas.length-1].mes))}`}</label>
           </div>` : `<p class="small" style="margin:8px 0 0;">Este lançamento não se repete nos próximos meses.</p>`}
-          ${linkedCommitment ? `<p class="small" style="margin:8px 0 0;">Vem de um compromisso: movendo todas, o compromisso passa a lançar nessa categoria daqui pra frente. Movendo só este mês, ele deixa de ser gerado em ${esc(monthLabel(currentMonth))}.</p>` : ''}
+          ${linkedCommitment ? `<p class="small" style="margin:8px 0 0;">Vem de um compromisso: movendo todos, o compromisso passa a lançar nessa categoria daqui pra frente — os meses já fechados não são mexidos. Movendo só este mês, ele deixa de ser gerado em ${esc(monthLabel(currentMonth))} e volta ao normal nos seguintes.</p>` : ''}
         </div>`;
   const html = `
     <div class="modal-overlay">

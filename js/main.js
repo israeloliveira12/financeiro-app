@@ -156,6 +156,7 @@ function renderAll(){
   renderAuditoria();
   renderBackupInfo();
   renderConflitoPanel();
+  renderDupPanel();
   renderThemeControls();
   refreshCardSelects();
   const emailLbl = document.getElementById('auth-email-label');
@@ -172,6 +173,12 @@ function bootUI(){
   syncThemeColor();
   restoreAnaliseOpen();
   applySidebar();
+  // Avisa na abertura: duplicata e erro de dado, o usuario precisa saber que existe
+  // sem ter que ir procurar o painel em Configuracoes.
+  if(typeof duplicatasDeCompromisso === 'function'){
+    const d = duplicatasDeCompromisso();
+    if(d.length) setTimeout(()=> showToast(d.reduce((n,x)=>n+x.saem.length,0) + ' lançamento(s) duplicado(s) encontrado(s). Veja em Configurações.', 'error'), 1200);
+  }
   const lastView = localStorage.getItem(lastViewKey());
   if(lastView && lastView!=='dashboard' && document.getElementById('view-'+lastView)){
     switchView(lastView); // já chama renderAll()

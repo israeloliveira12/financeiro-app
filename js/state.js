@@ -128,14 +128,76 @@ function peekCommittedForMonth(key, category){
     .reduce((sum,c)=>{ const info=commitmentInfoForMonth(c,key); return sum + (info? info.amount:0); },0);
 }
 
+
+/* ===== Duplicatas de compromisso =====
+   O `ensureMonth` contava o que ja existia POR CATEGORIA, entao mover um
+   compromisso de categoria fazia o mes passado ficar com a linha antiga E ganhar
+   uma copia na categoria nova. A causa esta corrigida; isto aqui limpa o que ja
+   foi criado antes da correcao.
+
+   Duplicata = o MESMO `commitmentId` aparecendo mais de uma vez no mesmo mes.
+   A copia que fica e sempre a que tem mais historico do usuario, nesta ordem:
+   ja teve o status mexido > tem valor pago > esta na categoria atual do
+   compromisso. Nunca se apaga a linha em que voce encostou. */
+function duplicatasDeCompromisso(){
+  const achadas = [];
+  Object.keys(state.months).sort().forEach(k=>{
+    const mm = state.months[k];
+    const porId = {};
+    ALL_CATS.forEach(cat=>{
+      (mm[cat]||[]).forEach(e=>{
+        if(!e.commitmentId) return;
+        (porId[e.commitmentId] = porId[e.commitmentId] || []).push({ cat, e });
+      });
+    });
+    Object.keys(porId).forEach(id=>{
+      const grupo = porId[id];
+      if(grupo.length < 2) return;
+      const commit = state.commitments.find(c=>c.id===id);
+      const peso = x => (x.e.status && x.e.status !== 'Pendente' ? 4 : 0)
+                      + (num(x.e.paidAmount) !== 0 ? 2 : 0)
+                      + (commit && x.cat === commit.category ? 1 : 0);
+      const ordenado = grupo.slice().sort((a,b)=> peso(b) - peso(a));
+      achadas.push({ mes:k, id, fica: ordenado[0], saem: ordenado.slice(1) });
+    });
+  });
+  return achadas;
+}
+function limparDuplicatas(){
+  const dups = duplicatasDeCompromisso();
+  if(!dups.length) return showToast('Nenhum lançamento duplicado encontrado.');
+  const snap = {};
+  dups.forEach(d=>{ if(!(d.mes in snap)) snap[d.mes] = JSON.parse(JSON.stringify(state.months[d.mes])); });
+  let n = 0;
+  dups.forEach(d=>{
+    d.saem.forEach(x=>{
+      const lista = state.months[d.mes][x.cat];
+      const i = lista.indexOf(x.e);
+      if(i >= 0){ lista.splice(i,1); n++; }
+    });
+  });
+  logAudit('Exclusão', `${n} lançamento(s) duplicado(s) de compromisso removido(s) em ${Object.keys(snap).length} mês(es).`);
+  save(); renderAll();
+  showUndoToast(`${n} duplicata(s) removida(s).`, ()=>{
+    Object.keys(snap).forEach(k=> state.months[k] = snap[k]);
+    save(); renderAll();
+  });
+}
+
 /* ================= Garantir mês (gera entradas a partir dos compromissos) ================= */
 function ensureMonth(key){
   if(!state.months[key]) state.months[key] = { income:[], fixed:[], variable:[], business:[] };
   const mm = monthShape(state.months[key]);
+  /* Conta o que ja foi gerado olhando o MES INTEIRO, nao a categoria.
+     Um compromisso gera no maximo UM lancamento por mes, esteja ele na categoria
+     que estiver. Contando por categoria, mover um compromisso de "fixa" para
+     "negocio" fazia o mes passado - que nao e movido de proposito, porque o app
+     nao reescreve historico - continuar com a linha em fixas E ganhar uma copia
+     nova em negocio no render seguinte. Bug real relatado em novembro/2026. */
+  const jaGerados = new Set(allEntries(mm).filter(e=>e.commitmentId).map(e=>e.commitmentId));
   ALL_CATS.forEach(cat=>{
-    const existingIds = new Set(mm[cat].filter(e=>e.commitmentId).map(e=>e.commitmentId));
     state.commitments.filter(c=>c.category===cat).forEach(c=>{
-      if(existingIds.has(c.id)) return;
+      if(jaGerados.has(c.id)) return;
       const info = commitmentInfoForMonth(c,key);
       if(!info) return;
       /* `autoLancado` so vale no cartao: "Lancado" e o status que existe entre
@@ -146,6 +208,7 @@ function ensureMonth(key){
       const entry = { id:uid(), desc:info.label, amount:info.amount, status: jaLancado ? 'Lançado' : 'Pendente', commitmentId:c.id };
       if(cat!=='income'){ entry.method = c.method||''; entry.cardId = c.method==='Cartão de Crédito' ? c.cardId : undefined; }
       mm[cat].push(entry);
+      jaGerados.add(c.id);
     });
   });
   return mm;
