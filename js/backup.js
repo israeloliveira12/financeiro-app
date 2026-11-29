@@ -49,10 +49,13 @@ function fmtDateTime(ts){
   const d = new Date(ts);
   return d.toLocaleDateString('pt-BR') + ' às ' + d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
 }
-function generateSQLBackup(){
+// `src` existe so para a recuperacao de conflito poder exportar uma copia que
+// nao e o estado atual. Sem argumento, continua exportando o estado do app.
+function generateSQLBackup(src){
+  const alvo = src || state;
   const userId = currentSession ? currentSession.user.id : '00000000-0000-0000-0000-000000000000';
-  const json = JSON.stringify(state).replace(/'/g, "''");
-  const updatedAt = new Date(state.meta.lastModified || Date.now()).toISOString();
+  const json = JSON.stringify(alvo).replace(/'/g, "''");
+  const updatedAt = new Date((alvo.meta && alvo.meta.lastModified) || Date.now()).toISOString();
   return `-- Backup do Meu Financeiro — gerado em ${fmtDateTime(Date.now())}
 -- Cole este script no SQL Editor do Supabase (o usuário já precisa existir em auth.users)
 -- pra restaurar os dados desta conta na tabela financeiro_state — ver supabase/schema.sql.
@@ -84,6 +87,8 @@ function validateBackupShape(parsed){
   if(parsed.months){
     for(const key in parsed.months){
       const mm = parsed.months[key];
+      // `business` nao entra na exigencia: backup gerado antes de novembro/2026
+      // nao tem essa chave, e monthShape() a cria na leitura.
       if(!mm || !Array.isArray(mm.income) || !Array.isArray(mm.fixed) || !Array.isArray(mm.variable)){
         return `O mês "${key}" dentro do arquivo está com formato inesperado.`;
       }
@@ -195,4 +200,35 @@ function renderBackupInfo(){
       }
     }
   }
+}
+
+/* ===== Recuperacao de versao perdida em conflito =====
+   A copia perdedora e guardada por guardarConflito() (auth.js). Guardar sem dar um
+   jeito de recuperar seria inutil, entao aqui ela vira um .sql igual ao do backup
+   normal - o mesmo arquivo que importBackup() ja sabe ler. */
+function renderConflitoPanel(){
+  const painel = document.getElementById('conflito-panel');
+  if(!painel) return;
+  const c = typeof conflitoGuardado === 'function' ? conflitoGuardado() : null;
+  painel.hidden = !c;
+  if(!c) return;
+  const info = document.getElementById('conflito-info');
+  if(info) info.textContent = 'Guardada em ' + new Date(c.ts).toLocaleString('pt-BR') + '. ' + (c.motivo || '');
+}
+function baixarConflito(){
+  const c = conflitoGuardado();
+  if(!c || !c.state) return showToast('Nao ha versao guardada.', 'error');
+  const sql = generateSQLBackup(c.state);
+  const blob = new Blob([sql], {type:'application/sql'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'conflito-financeiro-' + new Date(c.ts).toISOString().slice(0,10) + '.sql';
+  a.click();
+  URL.revokeObjectURL(a.href);
+  showToast('Arquivo baixado. Para aplicar, use "Importar backup" nesta mesma tela.');
+}
+function descartarConflito(){
+  try{ localStorage.removeItem(conflictKey()); }catch(e){}
+  renderConflitoPanel();
+  showToast('Versao guardada descartada.');
 }

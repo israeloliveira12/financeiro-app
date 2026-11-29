@@ -264,6 +264,42 @@ button.btn.danger:hover{background:var(--bad-hover);}
 .mes-section-toggle{display:none;}
 /* Prévia do estorno de parcelamento (modal de compromisso). */
 .est-preview{margin-top:12px;border-top:1px solid var(--line);padding-top:12px;}
+/* Faixa de alteracao nao enviada. Fixa no topo para ser vista no celular, onde
+   o rodape de status da barra lateral nao existe. Cor de aviso por token: cor fixa
+   aqui quebraria o tema escuro. */
+.sync-alert{position:fixed;top:0;left:0;right:0;z-index:120;background:var(--warn-soft);color:var(--warn-ink);
+  font-size:12px;line-height:1.4;padding:9px 16px;text-align:center;border-bottom:1px solid var(--line);}
+.sync-alert[hidden]{display:none;}
+@media (max-width:640px){ .sync-alert{font-size:11.5px;padding:8px 12px;} }
+/* Escolha de escopo ao mover de categoria. Precisa do mesmo reset do .ba-pick:
+   o label{} global do app e rotulo de formulario (maiusculas, 10.5px) e vaza. */
+.em-escopo{display:flex;flex-direction:column;gap:6px;margin-top:10px;}
+label.em-pick{display:flex;align-items:center;gap:8px;text-transform:none;letter-spacing:0;
+  font-size:12.5px;font-weight:500;color:var(--ink);cursor:pointer;margin:0;}
+label.em-pick input{width:auto;margin:0;}
+/* ===== Barra lateral recolhivel =====
+   A preferencia e do APARELHO, nao da conta (chave global, mesmo racional do tema):
+   o mesmo login no PC e no celular pode querer larguras diferentes. Recolhida,
+   a barra some de vez em vez de virar uma tira de icones - o app ja tem a barra
+   inferior no celular, e meia-barra no desktop so comeria espaco sem servir. */
+.sidebar{position:relative;transition:width .16s ease;}
+.sidebar-toggle{all:unset;cursor:pointer;position:absolute;top:14px;right:10px;width:26px;height:26px;
+  border-radius:7px;display:flex;align-items:center;justify-content:center;color:var(--sidebar-ink);opacity:.75;}
+.sidebar-toggle:hover{opacity:1;background:rgba(255,255,255,.12);}
+.sidebar-toggle::before{content:'';width:9px;height:9px;border-left:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg);margin-left:3px;}
+.app.sidebar-collapsed .sidebar{width:0;padding-left:0;padding-right:0;overflow:hidden;}
+.app.sidebar-collapsed .sidebar > *{display:none;}
+/* Com a barra recolhida o botao de reabrir vive no conteudo, senao nao ha como voltar. */
+.sidebar-reopen{display:none;}
+.app.sidebar-collapsed .sidebar-reopen{display:flex;align-items:center;justify-content:center;
+  position:fixed;top:14px;left:12px;z-index:60;width:32px;height:32px;border-radius:9px;
+  background:var(--panel);border:1px solid var(--line);color:var(--ink);cursor:pointer;box-shadow:var(--shadow);}
+.app.sidebar-collapsed .main{padding-left:56px;}
+@media (max-width:960px){
+  /* No celular a barra lateral ja nao aparece: o controle nao faz sentido ali. */
+  .sidebar-toggle,.sidebar-reopen{display:none !important;}
+  .app.sidebar-collapsed .main{padding-left:16px;}
+}
 .field-note{font-size:10.5px;color:var(--ink-soft);margin:4px 0 0;line-height:1.35;text-transform:none;letter-spacing:0;}
 .est-hint{font-size:11.5px;color:var(--ink-soft);margin:0 0 8px;line-height:1.45;}
 .est-hint strong{color:var(--ink);}
@@ -364,6 +400,33 @@ button.btn.danger:hover{background:var(--bad-hover);}
 .nav-strip .cur{font-size:16px;font-weight:700;min-width:150px;}
 
 .cols3{display:grid;grid-template-columns:repeat(auto-fit,minmax(400px,1fr));gap:18px;}
+/* 4 colunas lado a lado (escolha do usuario). Cai pra 2 antes da .cols3 porque
+   cada coluna fica com metade da largura: a 1180px uma coluna de 1/4 nao
+   comporta "R$ 10.510,00" na fonte mono sem quebrar no meio do numero. */
+.cols4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;align-items:start;}
+@media (max-width:1400px){ .cols4{grid-template-columns:repeat(2,minmax(0,1fr));} }
+
+/* Com 4 colunas lado a lado cada uma fica com ~245px uteis, e a tabela precisa de
+   313 a 423px: medido, as QUATRO rolavam na horizontal e a coluna Status - a que
+   mais recebe clique - ficava cortada. Em vez de rolagem lateral, a coluna
+   estreita usa o mesmo cartao empilhado que o celular ja usa, via container
+   query (mesmo recurso que a .fatura-list). O corte em 420px e deliberado: com
+   2 colunas cada uma passa de 500px e a tabela normal volta. */
+.cols4 > .panel{container-type:inline-size;}
+@container (max-width:420px){
+  .table-scroll table{width:100%;}
+  .table-scroll thead{display:none;}
+  .table-scroll tr{display:block;border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:10px;}
+  .table-scroll tr:last-child{margin-bottom:0;}
+  .table-scroll td{display:flex;justify-content:space-between;align-items:center;gap:10px;border-bottom:1px solid var(--line-soft);padding:7px 0;text-align:right;white-space:normal;width:auto !important;}
+  .table-scroll td:last-child{border-bottom:none;}
+  .table-scroll td::before{content:attr(data-label);font-size:10px;text-transform:uppercase;letter-spacing:.3px;color:var(--ink-soft);font-weight:600;text-align:left;flex-shrink:0;}
+  .table-scroll td:first-child{display:block;text-align:left;font-weight:600;padding-bottom:8px;}
+  .table-scroll td:first-child::before{content:none;}
+  .table-scroll td.row-actions{justify-content:flex-end;}
+  .table-scroll td.row-actions::before{content:none;}
+  .table-scroll .badge{min-width:0;}
+}
 .section-title{display:flex;justify-content:space-between;align-items:baseline;gap:10px;}
 .section-title h2{margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .section-total{font-family:var(--mono);font-weight:600;font-size:13.5px;white-space:nowrap;flex-shrink:0;}
@@ -480,11 +543,11 @@ tr.audit-daygroup:first-child td{padding-top:2px;}
   .user-info{display:none;}
   .main{padding:18px 16px calc(76px + env(safe-area-inset-bottom));}
   .cards{grid-template-columns:1fr 1fr;}
-  .cols3{grid-template-columns:1fr;}
+  .cols3,.cols4{grid-template-columns:1fr;}
   .grid2-equal{grid-template-columns:1fr;}
   .mes-section-toggle{display:inline-flex;}
-  .cols3 .panel{display:none;}
-  .cols3 .panel.section-active{display:block;}
+  .cols3 .panel,.cols4 .panel{display:none;}
+  .cols3 .panel.section-active,.cols4 .panel.section-active{display:block;}
 
   .mobile-tabbar{
     display:flex;position:fixed;left:0;right:0;bottom:0;z-index:50;

@@ -8,6 +8,23 @@ let currentYear = keyParts(todayKey()).y;
 function defaultState(){
   return { meta:{startingBalance:0}, cards:[], commitments:[], months:{}, projections:{}, auditLog:[] };
 }
+/* As categorias viraram lista em vez de estarem escritas a mao em cada laco.
+   "business" (Despesas de negocio) entrou em novembro/2026 e e uma despesa como
+   as outras: soma em A pagar, Saldo do mes, limite de cartao e caixa esperado -
+   so aparece separada na lista e nos relatorios (decisao explicita do usuario).
+   Mes antigo nao tem a chave `business`, entao TODO acesso passa por estes
+   helpers com `|| []`: sem isso um backup de antes da mudanca quebra o app. */
+const EXPENSE_CATS = ['fixed','variable','business'];
+const ALL_CATS = ['income'].concat(EXPENSE_CATS);
+// Plural para titulo de coluna; singular para frase de auditoria ("Despesa fixa
+// \"Internet\" lancada..."). Os dois existem porque os dois textos sao visiveis.
+const CAT_LABEL = { income:'Receitas', fixed:'Despesas fixas', variable:'Despesas variáveis', business:'Despesas de negócio' };
+const CAT_LABEL_UM = { income:'Receita', fixed:'Despesa fixa', variable:'Despesa variável', business:'Despesa de negócio' };
+const CAT_LABEL_CURTO = { income:'Receita', fixed:'Fixa', variable:'Variável', business:'Negócio' };
+function monthShape(mm){ ALL_CATS.forEach(c=>{ if(!Array.isArray(mm[c])) mm[c] = []; }); return mm; }
+function expenseEntries(mm){ return EXPENSE_CATS.reduce((a,c)=>a.concat(mm[c]||[]), []); }
+function allEntries(mm){ return ALL_CATS.reduce((a,c)=>a.concat(mm[c]||[]), []); }
+
 function logAudit(action, description){
   if(!state.auditLog) state.auditLog = [];
   state.auditLog.unshift({ id:uid(), ts:Date.now(), action, description });
@@ -113,15 +130,20 @@ function peekCommittedForMonth(key, category){
 
 /* ================= Garantir mês (gera entradas a partir dos compromissos) ================= */
 function ensureMonth(key){
-  if(!state.months[key]) state.months[key] = { income:[], fixed:[], variable:[] };
-  const mm = state.months[key];
-  ['income','fixed','variable'].forEach(cat=>{
+  if(!state.months[key]) state.months[key] = { income:[], fixed:[], variable:[], business:[] };
+  const mm = monthShape(state.months[key]);
+  ALL_CATS.forEach(cat=>{
     const existingIds = new Set(mm[cat].filter(e=>e.commitmentId).map(e=>e.commitmentId));
     state.commitments.filter(c=>c.category===cat).forEach(c=>{
       if(existingIds.has(c.id)) return;
       const info = commitmentInfoForMonth(c,key);
       if(!info) return;
-      const entry = { id:uid(), desc:info.label, amount:info.amount, status:'Pendente', commitmentId:c.id };
+      /* `autoLancado` so vale no cartao: "Lancado" e o status que existe entre
+         Pendente e Pago para fatura, e usa-lo fora do cartao nao faz sentido.
+         Serve pro caso real de parcelar em 12x e ter que entrar em doze meses
+         so pra marcar cada parcela como lancada. */
+      const jaLancado = cat!=='income' && c.autoLancado && c.method==='Cartão de Crédito';
+      const entry = { id:uid(), desc:info.label, amount:info.amount, status: jaLancado ? 'Lançado' : 'Pendente', commitmentId:c.id };
       if(cat!=='income'){ entry.method = c.method||''; entry.cardId = c.method==='Cartão de Crédito' ? c.cardId : undefined; }
       mm[cat].push(entry);
     });
@@ -147,7 +169,7 @@ function remaining(e){
    Agora o crédito conta em qualquer status, e o total tem piso zero. */
 function sumPayable(mm){
   let aberto = 0, credito = 0;
-  [...mm.fixed, ...mm.variable].forEach(e=>{
+  expenseEntries(mm).forEach(e=>{
     const a = num(e.amount);
     if(a < 0) credito += a;
     else if(e.status !== 'Pago') aberto += remaining(e);
@@ -166,7 +188,7 @@ function sumReceivable(mm){ return mm.income.filter(e=>e.status!=='Recebido').re
 // "lancado" pra "pago". Isso também alinha o painel com a barra de limite do cartão,
 // que sempre contou o restante do Parcial como limite usado (ver cardLimitUsage).
 function cardInvoiceTotals(mm, cardId){
-  const entries = [...mm.fixed, ...mm.variable].filter(e=>(e.method==='Cartão de Crédito'||e.isCard) && e.cardId===cardId);
+  const entries = expenseEntries(mm).filter(e=>(e.method==='Cartão de Crédito'||e.isCard) && e.cardId===cardId);
   let pago = 0, lancado = 0, pendente = 0, credito = 0;
   entries.forEach(e=>{
     const a = num(e.amount);
@@ -216,7 +238,7 @@ function cardLimitUsage(cardId){
   Object.keys(state.months).forEach(k=>{
     const mm = state.months[k];
     let fatura = 0;
-    [...mm.fixed, ...mm.variable].forEach(e=>{
+    expenseEntries(mm).forEach(e=>{
       if(!((e.method==='Cartão de Crédito'||e.isCard) && e.cardId===cardId)) return;
       if(num(e.amount) < 0){
         if(e.status !== 'Pendente') fatura += num(e.amount);
@@ -242,7 +264,7 @@ function pagamentoPassariaDaFatura(entry, monthKey){
   const mm = state.months[monthKey];
   if(!mm) return false;
   let abertos = 0, credito = 0;
-  [...mm.fixed, ...mm.variable].forEach(x=>{
+  expenseEntries(mm).forEach(x=>{
     if(!((x.method==='Cartão de Crédito'||x.isCard) && x.cardId===entry.cardId)) return;
     const a = num(x.amount);
     if(a < 0){ if(x.status !== 'Pendente') credito += -a; }
@@ -253,7 +275,7 @@ function pagamentoPassariaDaFatura(entry, monthKey){
 function monthTotals(key){
   const mm = ensureMonth(key);
   const income = sumEntries(mm.income);
-  const expenses = sumEntries(mm.fixed)+sumEntries(mm.variable);
+  const expenses = sumEntries(expenseEntries(mm));
   return {income,expenses,balance:income-expenses,mm};
 }
 function peekMonthTotals(key){
@@ -261,7 +283,7 @@ function peekMonthTotals(key){
   // exibir meses ainda não visitados (ex: Visão do ano) sem "sujar" o backup.
   if(state.months[key]) return monthTotals(key);
   let income=0, expenses=0;
-  ['income','fixed','variable'].forEach(cat=>{
+  ALL_CATS.forEach(cat=>{
     state.commitments.filter(c=>c.category===cat).forEach(c=>{
       const info = commitmentInfoForMonth(c,key);
       if(!info) return;
@@ -310,7 +332,7 @@ function caixaEsperado(){
       if(e.status==='Recebido') v += num(e.amount);
       else if(e.status==='Parcial') v += num(e.paidAmount||0);
     });
-    [...mm.fixed, ...mm.variable].forEach(e=>{
+    expenseEntries(mm).forEach(e=>{
       if(e.status==='Pago') v -= num(e.amount);
       else if(e.status==='Parcial') v -= num(e.paidAmount||0);
     });

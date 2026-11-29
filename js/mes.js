@@ -71,10 +71,12 @@ function renderMes(){
   renderEntryTable('tbl-income', mm.income, 'income', 'resolved-income');
   renderEntryTable('tbl-fixed', mm.fixed, 'fixed', 'resolved-fixed');
   renderEntryTable('tbl-variable', mm.variable, 'variable', 'resolved-variable');
+  renderEntryTable('tbl-business', mm.business || [], 'business', 'resolved-business');
   renderFiltroInfo(mm);
   document.getElementById('tot-income').textContent = fmt.format(sumEntries(mm.income));
   document.getElementById('tot-fixed').textContent = fmt.format(sumEntries(mm.fixed));
   document.getElementById('tot-variable').textContent = fmt.format(sumEntries(mm.variable));
+  document.getElementById('tot-business').textContent = fmt.format(sumEntries(mm.business || []));
   refreshCardSelects();
   setMesSection(mesSection);
 }
@@ -85,18 +87,19 @@ function setMesSection(section){
   document.getElementById('mes-panel-receitas').classList.toggle('section-active', section==='receitas');
   document.getElementById('mes-panel-fixas').classList.toggle('section-active', section==='fixas');
   document.getElementById('mes-panel-variaveis').classList.toggle('section-active', section==='variaveis');
+  document.getElementById('mes-panel-negocio').classList.toggle('section-active', section==='negocio');
 }
 
 // Conta e soma o que o filtro esconderia, por categoria.
 function doneEntries(mm, kind){
-  const cat = kind==='income' ? mm.income : (kind==='fixed' ? mm.fixed : mm.variable);
+  const cat = mm[kind] || [];
   return cat.filter(e=>entryDone(e, kind));
 }
 function renderFiltroInfo(mm){
   const el = document.getElementById('mes-filtro-info');
   if(!el) return;
-  const total = mm.income.length + mm.fixed.length + mm.variable.length;
-  const feitos = ['income','fixed','variable'].reduce((n,k)=>n + doneEntries(mm,k).length, 0);
+  const total = allEntries(mm).length;
+  const feitos = ALL_CATS.reduce((n,k)=>n + doneEntries(mm,k).length, 0);
   // De propósito só a contagem aqui: somar receita recebida com despesa paga daria
   // um valor sem significado. O dinheiro aparece por categoria, no rodapé de cada tabela.
   if(mesFiltro!=='aberto'){
@@ -315,6 +318,106 @@ function applyBulkAdjust(kind, id){
   });
 }
 
+
+/* ===================== Mover de categoria =====================
+   "Lancei no variaveis e era de negocio" e o caso comum. Mover uma parcela sozinha
+   quase nunca e o que se quer quando ela tem irmas nos meses seguintes, entao o
+   modal pergunta o escopo (pedido explicito do usuario).
+
+   Irmas sao encontradas por `commitmentId` quando existe; senao pela descricao SEM
+   o "N/M" do fim, que e como as parcelas de uma mesma compra se parecem. Varre so
+   `Object.keys(state.months)` e nunca `ensureMonth`, pela mesma razao do
+   `sameNameEntries`: varrer o historico nao pode materializar mes vazio. */
+function baseDesc(d){
+  return String(d||'').replace(/\s+\d+\s*\/\s*\d+\s*$/, '').trim().toLowerCase();
+}
+function irmasFuturas(entry, fromMonth){
+  const base = baseDesc(entry.desc);
+  const out = [];
+  Object.keys(state.months).forEach(k=>{
+    if(monthDiff(fromMonth, k) < 0) return;          // so do mes atual em diante
+    EXPENSE_CATS.forEach(cat=>{
+      (state.months[k][cat]||[]).forEach(e=>{
+        if(e === entry) return;
+        const mesma = entry.commitmentId
+          ? e.commitmentId === entry.commitmentId
+          : baseDesc(e.desc) === base;
+        if(mesma) out.push({ mes:k, cat, e });
+      });
+    });
+  });
+  return out.sort((a,b)=> a.mes.localeCompare(b.mes));
+}
+function moverUm(mesKey, catAtual, entry, novaCat){
+  const mm = state.months[mesKey];
+  if(!mm) return false;
+  monthShape(mm);
+  const lista = mm[catAtual] || [];
+  const i = lista.indexOf(entry);
+  if(i < 0) return false;
+  lista.splice(i, 1);
+  mm[novaCat].push(entry);
+  return true;
+}
+function aplicarMoverCategoria(kind, id){
+  const mm = ensureMonth(currentMonth);
+  const e = mm[kind].find(x=>x.id===id);
+  if(!e) return;
+  const novaCat = document.getElementById('em-cat').value;
+  if(novaCat === kind) return showToast('Escolha uma categoria diferente da atual.', 'error');
+  const escopo = (document.querySelector('input[name="em-cat-escopo"]:checked')||{}).value || 'uma';
+  const irmas = escopo === 'todas' ? irmasFuturas(e, currentMonth) : [];
+
+  const snap = { meses:{}, commitCat:null, commitId:null, skipAdd:null };
+  const marcar = k => { if(!(k in snap.meses)) snap.meses[k] = JSON.parse(JSON.stringify(state.months[k])); };
+  marcar(currentMonth);
+  irmas.forEach(x=> marcar(x.mes));
+
+  const commit = e.commitmentId ? state.commitments.find(c=>c.id===e.commitmentId) : null;
+  if(commit){
+    snap.commitId = commit.id;
+    snap.commitCat = commit.category;
+    if(escopo === 'todas'){
+      /* O compromisso muda de categoria junto: senao `ensureMonth` continuaria
+         gerando as proximas parcelas na categoria velha. */
+      commit.category = novaCat;
+    } else {
+      /* Movendo so este mes, o lancamento deixa de ser gerado: sem isto o
+         `ensureMonth` recria uma copia na categoria antiga no proximo render,
+         e o mes passa a ter a despesa duas vezes. */
+      delete e.commitmentId;
+      if(!Array.isArray(commit.skipMonths)) commit.skipMonths = [];
+      if(commit.skipMonths.indexOf(currentMonth) < 0){
+        commit.skipMonths.push(currentMonth);
+        snap.skipAdd = currentMonth;
+      }
+    }
+  }
+
+  moverUm(currentMonth, kind, e, novaCat);
+  irmas.forEach(x=> moverUm(x.mes, x.cat, x.e, novaCat));
+
+  const quantos = 1 + irmas.length;
+  logAudit('Edição', `"${e.desc}" movido de ${CAT_LABEL_UM[kind]} para ${CAT_LABEL_UM[novaCat]}`
+    + (quantos > 1 ? ` em ${quantos} meses (${monthLabel(currentMonth)} em diante).` : ` em ${monthLabel(currentMonth)}.`));
+  closeModal();
+  save(); renderAll();
+  showUndoToast(`${quantos} lançamento(s) movido(s) para ${CAT_LABEL_UM[novaCat]}.`, ()=>{
+    Object.keys(snap.meses).forEach(k=> state.months[k] = snap.meses[k]);
+    if(snap.commitId){
+      const c = state.commitments.find(x=>x.id===snap.commitId);
+      if(c){
+        c.category = snap.commitCat;
+        if(snap.skipAdd && Array.isArray(c.skipMonths)){
+          const j = c.skipMonths.indexOf(snap.skipAdd);
+          if(j >= 0) c.skipMonths.splice(j, 1);
+        }
+      }
+    }
+    save(); renderAll();
+  });
+}
+
 function openEntryEditModal(kind, id){
   bulkAdjustDeselected = new Set(); // cada abertura começa com todos os meses marcados
   const mm = ensureMonth(currentMonth);
@@ -344,6 +447,23 @@ function openEntryEditModal(kind, id){
           <div class="ba-preview" id="ba-preview"></div>
           <p class="small" style="margin-top:8px;">Meses anteriores nunca mudam. "Aplicar" vale só para o reajuste.</p>
         </div>` : '';
+  /* Mover categoria so faz sentido entre despesas: receita e outra natureza, e
+     trocar receita<->despesa viraria um lancamento com o sinal errado nas contas. */
+  const irmas = kind === 'income' ? [] : irmasFuturas(e, currentMonth);
+  const catSection = kind === 'income' ? '' : `
+        <div class="modal-section">
+          <h4>Mover para outra categoria</h4>
+          <div class="entry-form" style="margin-top:0;">
+            <div><label for="em-cat">Categoria</label><select id="em-cat">${EXPENSE_CATS.map(c=>`<option value="${esc(c)}" ${c===kind?'selected':''}>${esc(CAT_LABEL_UM[c])}</option>`).join('')}</select></div>
+            <div class="btn-wrap"><button class="btn" onclick="aplicarMoverCategoria('${esc(kind)}','${esc(id)}')">Mover</button></div>
+          </div>
+          ${irmas.length ? `
+          <div class="em-escopo">
+            <label class="em-pick"><input type="radio" name="em-cat-escopo" value="uma" checked> Só este mês (${esc(monthLabel(currentMonth))})</label>
+            <label class="em-pick"><input type="radio" name="em-cat-escopo" value="todas"> Este e as outras ${esc(irmas.length)} parcela(s), até ${esc(monthLabel(irmas[irmas.length-1].mes))}</label>
+          </div>` : `<p class="small" style="margin:8px 0 0;">Este lançamento não se repete nos próximos meses.</p>`}
+          ${linkedCommitment ? `<p class="small" style="margin:8px 0 0;">Vem de um compromisso: movendo todas, o compromisso passa a lançar nessa categoria daqui pra frente. Movendo só este mês, ele deixa de ser gerado em ${esc(monthLabel(currentMonth))}.</p>` : ''}
+        </div>`;
   const html = `
     <div class="modal-overlay">
       <div class="modal-box${ajusteSection?' has-ba':''}" role="dialog" aria-modal="true" aria-labelledby="em-title">
@@ -358,6 +478,7 @@ function openEntryEditModal(kind, id){
           <div><label for="em-paid">${esc(paidLabel)}</label><input type="number" step="0.01" ${num(e.amount)<0?'':'min="0"'} id="em-paid" value="${esc(e.paidAmount||0)}"></div>
           <div><label for="em-move-month">Mover para o mês</label><input type="month" id="em-move-month" value="${esc(currentMonth)}"></div>
         </div>
+        ${catSection}
         ${ajusteSection}
         <div class="modal-close-row">
           <button class="btn secondary" onclick="closeModal()">Cancelar</button>
@@ -509,8 +630,11 @@ function addIncome(){
   save(); renderMes();
   document.getElementById('inc-desc').focus(); // depois do render, pra emendar o próximo
 }
+// Prefixo dos campos de inclusao por categoria. Era um ternario de dois casos;
+// virou mapa quando entrou a terceira despesa (negocio).
+const ADD_PREFIX = { fixed:'fix', variable:'var', business:'biz' };
 function addManual(kind){
-  const p = kind==='fixed' ? 'fix' : 'var';
+  const p = ADD_PREFIX[kind];
   const desc = document.getElementById(p+'-desc').value.trim();
   const amountRaw = document.getElementById(p+'-amount').value;
   const amount = num(amountRaw);
@@ -523,7 +647,7 @@ function addManual(kind){
   mm[kind].push({id:uid(), desc, amount, method, cardId, status:'Pendente'});
   document.getElementById(p+'-desc').value='';
   document.getElementById(p+'-amount').value='';
-  const kindLabel = kind==='fixed' ? 'Despesa fixa' : 'Despesa variável';
+  const kindLabel = CAT_LABEL_UM[kind] || 'Despesa';
   const methodInfo = method ? ` via ${method}${method==='Cartão de Crédito' && cardId ? ' ('+cardName(cardId)+')' : ''}` : '';
   logAudit('Lançamento', `${kindLabel} "${desc}" de ${fmt.format(amount)} lançada em ${monthLabel(currentMonth)}${methodInfo}, status Pendente.`);
   save(); renderMes();
@@ -533,7 +657,11 @@ function toggleCardSelect(prefix){
   const method = document.getElementById(prefix+'-method').value;
   const wrap = document.getElementById(prefix+'-card-wrap');
   if(!wrap) return;
-  wrap.style.display = method==='Cartão de Crédito' ? 'block' : 'none';
+  const isCard = method==='Cartão de Crédito';
+  wrap.style.display = isCard ? 'block' : 'none';
+  // "Ja lancado" so existe no cadastro de compromisso e so no cartao.
+  const lanc = document.getElementById(prefix+'-lancado-wrap');
+  if(lanc) lanc.style.display = isCard ? 'block' : 'none';
   refreshCardSelects();
 }
 document.getElementById('mes-prev').onclick = ()=>{ currentMonth = addMonthsToKey(currentMonth,-1); renderMes(); };
@@ -553,6 +681,7 @@ function bindEnterToAdd(fieldIds, run){
 }
 bindEnterToAdd(['inc-desc','inc-amount'], ()=>addIncome());
 bindEnterToAdd(['fix-desc','fix-amount','fix-method','fix-card'], ()=>addManual('fixed'));
+bindEnterToAdd(['biz-desc','biz-amount','biz-method','biz-card'], ()=>addManual('business'));
 bindEnterToAdd(['var-desc','var-amount','var-method','var-card'], ()=>addManual('variable'));
 function toggleLegendPopover(){
   const el = document.getElementById('status-legend-popover');

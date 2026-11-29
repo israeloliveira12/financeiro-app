@@ -99,7 +99,7 @@ function renderCashCheck(){
 function renderTopDespesas(mm){
   const el = document.getElementById('top-despesas-panel');
   // Estorno (valor negativo) não entra: a lista é das MAIORES despesas.
-  const all = [...mm.fixed, ...mm.variable].filter(e=>num(e.amount)>0).sort((a,b)=>b.amount-a.amount).slice(0,5);
+  const all = expenseEntries(mm).filter(e=>num(e.amount)>0).sort((a,b)=>b.amount-a.amount).slice(0,5);
   if(!all.length){ el.innerHTML = `<div class="empty">Nenhuma despesa lançada este mês.</div>`; return; }
   el.innerHTML = all.map((e,i)=>`
     <div class="kv">
@@ -112,7 +112,7 @@ function renderTopDespesas(mm){
 function renderMethodBreakdown(mm, targetId){
   const el = document.getElementById(targetId);
   const totals = {};
-  [...mm.fixed, ...mm.variable].forEach(e=>{
+  expenseEntries(mm).forEach(e=>{
     const label = e.method || (e.isCard ? 'Cartão de Crédito' : 'Outro');
     totals[label] = (totals[label]||0) + num(e.amount);
   });
@@ -367,12 +367,14 @@ function renderSaudeDonut(segments, donutBase){
   });
 }
 function renderSaude(key,t){
-  const fixedTotal = sumEntries(t.mm.fixed);
-  const variableTotal = sumEntries(t.mm.variable);
+  const fixedTotal = sumEntries(t.mm.fixed || []);
+  const variableTotal = sumEntries(t.mm.variable || []);
+  const businessTotal = sumEntries(t.mm.business || []);
   // Base = o que o usuário tem disponível no mês (acumulado dos meses anteriores
   // + receita deste mês), decisão explícita dele. Antes a base era só a receita.
   const disponivel = disponivelDoMes(key, t.income);
-  const gastos = fixedTotal + variableTotal;
+  // Negocio conta como gasto: a decisao foi "entra junto, so separa na lista".
+  const gastos = fixedTotal + variableTotal + businessTotal;
   const sobra = disponivel - gastos;
   const estourou = sobra < 0;
 
@@ -407,9 +409,11 @@ function renderSaude(key,t){
   const fatia = (v)=> Math.max(0, v);
   const segments = estourou
     ? [ {label:'Fixas', value:fatia(fixedTotal), color:C.info},
-        {label:'Variáveis', value:fatia(variableTotal), color:C.warn} ]
+        {label:'Variáveis', value:fatia(variableTotal), color:C.warn},
+        {label:'Negócio', value:fatia(businessTotal), color:C.bad} ]
     : [ {label:'Fixas', value:fatia(fixedTotal), color:C.info},
         {label:'Variáveis', value:fatia(variableTotal), color:C.warn},
+        {label:'Negócio', value:fatia(businessTotal), color:C.bad},
         {label:'Sobra', value:fatia(sobra), color:C.brand} ];
   const soma = segments.reduce((s,x)=>s+x.value,0);
 
@@ -506,7 +510,7 @@ function payInvoice(cardId, monthKey){
   const mm = ensureMonth(monthKey);
   // Inclui os "Parcial": antes só os "Lançado" eram quitados, então uma parcela
   // adiantada pela metade ficava pra trás e a fatura nunca fechava.
-  const entries = [...mm.fixed, ...mm.variable].filter(e=>(e.method==='Cartão de Crédito'||e.isCard) && e.cardId===cardId && (e.status==='Lançado' || e.status==='Parcial'));
+  const entries = expenseEntries(mm).filter(e=>(e.method==='Cartão de Crédito'||e.isCard) && e.cardId===cardId && (e.status==='Lançado' || e.status==='Parcial'));
   if(!entries.length) return;
   const card = state.cards.find(c=>c.id===cardId);
   const snapshot = entries.map(e=>({ e, status:e.status, paidAmount:e.paidAmount }));

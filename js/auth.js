@@ -5,46 +5,181 @@ const supa = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 let currentSession = null;
 let syncTimer = null;
 
-let syncPending = false;   // há alteração local ainda não confirmada na nuvem
+/* ================= Garantias de sincronizacao =================
+   Historico: lancar algo no celular e nao achar no PC acontecia de verdade, em
+   silencio. Eram quatro furos somados, e cada um precisa da sua trava:
+
+   1. O envio e adiado (debounce). Trocar de app / bloquear a tela no celular
+      congela a pagina antes do timer disparar. -> flushSync() no visibilitychange.
+   2. Quando o envio falhava, o retry de 30s morria junto com a pagina.
+      -> a pendencia agora e GRAVADA no localStorage e sobrevive a reload.
+   3. "Quem tem lastModified maior vence" apaga a alteracao do celular que nunca
+      subiu, assim que o PC salva qualquer coisa depois.
+      -> syncedTs() guarda o que de fato esta na nuvem, entao da pra saber se os
+         DOIS lados mudaram desde o ultimo encontro - e ai nada e descartado calado.
+   4. O PC ficava horas aberto com estado velho em memoria e sobrescrevia o
+      celular no primeiro clique. -> pullIfNewer() ao voltar o foco e a cada 45s.
+
+   Nada de `keepalive` no envio: o limite dele e 64KB e este estado passa de 400KB.
+   A garantia nao e "sempre envia a tempo", e "nunca perde": se o envio nao sair,
+   a pendencia persiste e sobe na proxima abertura, sem atropelar o outro aparelho. */
+let syncPending = false;   // ha alteracao local ainda nao confirmada na nuvem
 let syncRetryTimer = null;
+let cloudPollTimer = null;
+let lastSeenUpdatedAt = null;   // carimbo do servidor que ja conhecemos
+let syncDirtySince = 0;         // desde quando existe algo nao enviado
+
+function syncKey(){ return 'financeiro_synced_' + (currentSession ? currentSession.user.id : 'anon'); }
+function conflictKey(){ return 'financeiro_conflito_' + (currentSession ? currentSession.user.id : 'anon'); }
+// lastModified da ultima versao que sabemos estar na nuvem. Persistido de proposito:
+// e o que permite detectar, depois de um reload, que o aparelho tem algo nao enviado.
+function syncedTs(){ try{ return num(localStorage.getItem(syncKey())) || 0; }catch(e){ return 0; } }
+function setSyncedTs(ts){ try{ localStorage.setItem(syncKey(), String(ts)); }catch(e){} }
+function hasUnsent(){ return !!(state && state.meta) && num(state.meta.lastModified) > syncedTs(); }
 
 function setSyncStatus(text, kind){
   const el = document.getElementById('sync-status');
-  if(!el) return;
-  el.textContent = text;
-  el.style.color = kind==='error' ? 'var(--bad)' : '#9FB0A8';
+  if(el){
+    el.textContent = text;
+    el.style.color = kind==='error' ? 'var(--bad)' : '#9FB0A8';
+  }
+  renderSyncAlert();
 }
+
+/* Aviso de "nao salvo" - some sozinho quando sobe. No celular o rodape da barra
+   lateral nao existe (o CSS esconde abaixo de 960px), entao sem isto uma falha de
+   envio e invisivel. So aparece depois de 8s de pendencia ou se estiver offline:
+   em operacao normal o envio leva menos de 2s e nada pisca na tela. */
+function renderSyncAlert(){
+  const el = document.getElementById('sync-alert');
+  if(!el) return;
+  /* A faixa e `position:fixed` porque `.app` e flex: um filho em fluxo normal
+     viraria uma terceira coluna ao lado da barra lateral. Fixa, ela cobriria o
+     topo da pagina, entao o espaco e devolvido empurrando o `.app` pela altura
+     REAL medida - no celular o texto quebra em duas linhas e uma altura fixa
+     no CSS erraria. */
+  const empurrar = () => {
+    const app = document.querySelector('.app');
+    if(app) app.style.paddingTop = el.hidden ? '' : el.offsetHeight + 'px';
+  };
+  if(!hasUnsent()){ syncDirtySince = 0; el.hidden = true; empurrar(); return; }
+  if(!syncDirtySince) syncDirtySince = Date.now();
+  const demorou = Date.now() - syncDirtySince > 8000;
+  el.hidden = !(demorou || !navigator.onLine);
+  if(!el.hidden){
+    el.textContent = navigator.onLine
+      ? 'Alteracao ainda nao enviada para a nuvem. Tentando...'
+      : 'Sem conexao. Sua alteracao esta salva neste aparelho e sobe sozinha quando a rede voltar.';
+  }
+  empurrar();
+}
+
 async function pushToCloud(){
   if(!currentSession || !state) return;
+  if(!hasUnsent()){ setSyncStatus('Sincronizado','ok'); return; }
+  // Carimbo do que esta sendo enviado AGORA. Se o usuario editar durante o envio,
+  // lastModified muda e a pendencia continua de pe em vez de ser dada como resolvida.
+  const enviando = num(state.meta.lastModified);
+  const carimbo = new Date().toISOString();
   syncPending = true;
-  setSyncStatus('Enviando…','busy');
+  setSyncStatus('Enviando...','busy');
   try{
     const { error } = await supa.from('financeiro_state').upsert({
       user_id: currentSession.user.id,
       data: state,
-      // updated_at do servidor, não do aparelho: um celular com o relógio atrasado
-      // fazia a cópia dele parecer mais antiga e perder na resolução de conflito.
-      updated_at: new Date().toISOString()
+      // updated_at do servidor, nao do aparelho: um celular com o relogio atrasado
+      // fazia a copia dele parecer mais antiga e perder na resolucao de conflito.
+      updated_at: carimbo
     });
     if(error) throw error;
-    syncPending = false;
-    clearTimeout(syncRetryTimer);
-    setSyncStatus('Sincronizado às ' + new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}),'ok');
+    lastSeenUpdatedAt = carimbo;
+    if(num(state.meta.lastModified) === enviando){
+      setSyncedTs(enviando);
+      syncPending = false;
+      clearTimeout(syncRetryTimer);
+      setSyncStatus('Sincronizado as ' + new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}),'ok');
+    } else {
+      scheduleCloudSync();   // mudou no meio do caminho: envia de novo
+    }
   }catch(e){
-    setSyncStatus('Sem conexão — salvo neste aparelho','error');
-    // Tenta de novo sozinho. Antes, uma falha só era reparada no próximo save —
-    // dava pra passar horas com dado só no aparelho achando que tinha subido.
+    setSyncStatus('Sem conexao - salvo neste aparelho','error');
     clearTimeout(syncRetryTimer);
     syncRetryTimer = setTimeout(pushToCloud, 30000);
   }
 }
 function scheduleCloudSync(){
   clearTimeout(syncTimer);
-  syncTimer = setTimeout(pushToCloud, 1500);
+  syncTimer = setTimeout(pushToCloud, 1200);
+  renderSyncAlert();
 }
+// Envia ja, sem esperar o debounce. Usado quando a pagina vai sair de cena.
+function flushSync(){
+  clearTimeout(syncTimer);
+  if(hasUnsent()) pushToCloud();
+}
+
+/* Guarda a copia que PERDEU um conflito, em vez de apaga-la. Recuperavel em
+   Configuracoes. Sem isto, "o mais recente vence" e perda de dado silenciosa. */
+function guardarConflito(perdedor, motivo){
+  try{
+    localStorage.setItem(conflictKey(), JSON.stringify({ ts:Date.now(), motivo, state:perdedor }));
+  }catch(e){ /* cota estourada: o aviso na tela ainda aparece */ }
+}
+function conflitoGuardado(){
+  try{ const raw = localStorage.getItem(conflictKey()); return raw ? JSON.parse(raw) : null; }catch(e){ return null; }
+}
+
+/* Puxa a nuvem quando ela esta na frente. Roda ao voltar o foco e a cada 45s -
+   o caso real era o PC aberto o dia todo com estado velho em memoria, que
+   sobrescrevia o celular no primeiro clique. */
+async function pullIfNewer(force){
+  if(!currentSession || !state || document.visibilityState === 'hidden') return;
+  try{
+    if(!force){
+      const { data: head, error: e1 } = await supa.from('financeiro_state')
+        .select('updated_at').eq('user_id', currentSession.user.id).maybeSingle();
+      if(e1 || !head) return;
+      // Compara so o carimbo: evita baixar 400KB de JSON a cada 45 segundos.
+      if(lastSeenUpdatedAt && head.updated_at === lastSeenUpdatedAt) return;
+    }
+    const { data, error } = await supa.from('financeiro_state')
+      .select('data, updated_at').eq('user_id', currentSession.user.id).maybeSingle();
+    if(error || !data || !data.data) return;
+    const cloud = data.data;
+    const cloudTs = num(cloud.meta && cloud.meta.lastModified);
+    const localTs = num(state.meta.lastModified);
+    lastSeenUpdatedAt = data.updated_at;
+    if(cloudTs <= localTs) return;
+    if(hasUnsent()){
+      // Os dois lados mudaram desde o ultimo encontro. Fica com o mais novo (a
+      // nuvem), mas a versao local vai pro cofre em vez de evaporar.
+      guardarConflito(state, 'Alteracao feita neste aparelho enquanto outro aparelho tambem alterava.');
+      showToast('Outro aparelho tinha alteracao mais nova. A sua versao deste aparelho foi guardada - veja em Configuracoes.', 'error');
+    }
+    state = Object.assign(defaultState(), cloud);
+    localStorage.setItem(localKey(), JSON.stringify(state));
+    setSyncedTs(cloudTs);
+    syncPending = false;
+    renderAll();
+    setSyncStatus('Atualizado de outro aparelho','ok');
+  }catch(e){ /* offline: segue com o que tem */ }
+}
+
+function startSyncWatchers(){
+  clearInterval(cloudPollTimer);
+  cloudPollTimer = setInterval(function(){ if(!hasUnsent()) pullIfNewer(); }, 45000);
+  setInterval(renderSyncAlert, 4000);
+}
+document.addEventListener('visibilitychange', function(){
+  if(document.visibilityState === 'hidden') flushSync();
+  else if(hasUnsent()) flushSync();
+  else pullIfNewer();
+});
+// pagehide cobre o fechamento da aba e o PWA indo pra segundo plano no iOS.
+window.addEventListener('pagehide', flushSync);
 // Assim que a rede volta, empurra o que ficou pendente sem esperar novo clique.
-window.addEventListener('online', ()=>{ if(syncPending) pushToCloud(); });
-window.addEventListener('offline', ()=> setSyncStatus('Sem conexão — salvo neste aparelho','error'));
+window.addEventListener('online', function(){ if(hasUnsent()) flushSync(); else pullIfNewer(); });
+window.addEventListener('offline', function(){ setSyncStatus('Sem conexao - salvo neste aparelho','error'); });
 
 function showAuthGate(){
   const html = `
@@ -206,27 +341,48 @@ async function onAuthenticated(session){
   showLoading();
 
   const localState = loadLocalState();
-  let cloudState = null;
+  let cloudState = null, cloudUpdatedAt = null;
   try{
     const { data, error } = await supa.from('financeiro_state').select('data, updated_at').eq('user_id', session.user.id).maybeSingle();
-    if(!error && data) cloudState = data.data;
+    if(!error && data){ cloudState = data.data; cloudUpdatedAt = data.updated_at; }
   }catch(e){ /* offline: segue só com a cópia local */ }
 
   const localTs = localState && localState.meta ? num(localState.meta.lastModified) : 0;
   const cloudTs = cloudState && cloudState.meta ? num(cloudState.meta.lastModified) : 0;
+
+  /* Detecção de conflito em três pontos, não "o maior vence". `jaSincronizado` é o
+     último carimbo que sabemos ter estado na nuvem; se os DOIS lados andaram desde
+     ele, alguém vai perder trabalho — e aí a cópia perdedora é guardada.
+     `temBase` existe porque na PRIMEIRA execução deste código `jaSincronizado` é 0 e
+     tudo pareceria conflito: sem ele, todo mundo veria um aviso falso no primeiro login. */
+  const jaSincronizado = syncedTs();
+  const temBase = jaSincronizado > 0;
+  if(temBase && cloudState && localState && localTs > jaSincronizado && cloudTs > jaSincronizado && cloudTs !== localTs){
+    const perdedor = cloudTs > localTs ? localState : cloudState;
+    guardarConflito(perdedor, cloudTs > localTs
+      ? 'Este aparelho tinha alteração que nunca subiu, e a nuvem estava mais nova.'
+      : 'A nuvem tinha alteração de outro aparelho, e este aparelho estava mais novo.');
+  }
 
   if(cloudState && cloudTs >= localTs) state = Object.assign(defaultState(), cloudState);
   else if(localState) state = localState;
   else state = defaultState();
 
   localStorage.setItem(localKey(), JSON.stringify(state));
+  lastSeenUpdatedAt = cloudUpdatedAt;
+  // Só marca "em dia" quando a cópia adotada é a da nuvem. Ficando com a local não
+  // enviada, syncedTs continua atrás e hasUnsent() segue verdadeiro — é isso que
+  // faz a alteração do celular subir mesmo depois de o app ter sido fechado.
+  if(cloudState && cloudTs >= localTs) setSyncedTs(num(state.meta.lastModified));
 
   hideLoading();
   document.querySelector('.app').style.display = '';
   bootUI();
+  startSyncWatchers();
 
-  if(localTs > cloudTs) scheduleCloudSync(); // garante que a nuvem fique com a versão mais nova
+  if(hasUnsent()) flushSync();   // sobe agora o que ficou para trás
   else setSyncStatus('Sincronizado','ok');
+  if(conflitoGuardado()) showToast('Havia uma versão em conflito. Ela foi guardada e pode ser baixada em Configurações.', 'error');
 }
 function showLoading(){
   document.getElementById('modal-root').innerHTML =

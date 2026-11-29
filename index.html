@@ -31,7 +31,16 @@
 <body>
 <div class="app" style="display:none;">
 
+  <!-- Aviso de alteracao nao enviada. Fica oculto por padrao e so aparece quando a
+       pendencia passa de 8s ou o aparelho esta offline - no celular o rodape da
+       barra lateral some por CSS, entao sem isto uma falha de envio e invisivel. -->
+  <div id="sync-alert" class="sync-alert" role="status" hidden></div>
+
+  <!-- So aparece com a barra recolhida: sem ele nao havia como trazer o menu de volta. -->
+  <button class="sidebar-reopen" onclick="toggleSidebar()" aria-label="Abrir menu" title="Abrir menu">&#9776;</button>
+
   <div class="sidebar">
+    <button class="sidebar-toggle" id="sidebar-toggle" onclick="toggleSidebar()" aria-label="Recolher menu" title="Recolher menu"></button>
     <div class="brand">Meu Financeiro<small>controle mensal</small></div>
     <div class="nav">
       <button data-view="dashboard" class="active">Visão geral</button>
@@ -205,9 +214,10 @@
         <button class="active" data-section="receitas" onclick="setMesSection('receitas')">Receitas</button>
         <button data-section="fixas" onclick="setMesSection('fixas')">Fixas</button>
         <button data-section="variaveis" onclick="setMesSection('variaveis')">Variáveis</button>
+        <button data-section="negocio" onclick="setMesSection('negocio')">Negócio</button>
       </div>
 
-      <div class="cols3">
+      <div class="cols4">
         <div class="panel section-active" id="mes-panel-receitas">
           <div class="section-title"><h2>Receitas</h2><span class="section-total" id="tot-income"></span></div>
           <div class="table-scroll"><table class="entry-table-simple"><thead><tr><th>Descrição</th><th class="num">Valor</th><th>Status</th><th></th></tr></thead><tbody id="tbl-income"></tbody></table></div>
@@ -254,6 +264,22 @@
           </div>
           </div>
         </div>
+
+        <div class="panel" id="mes-panel-negocio">
+          <div class="section-title"><h2>Despesas de negócio</h2><span class="section-total" id="tot-business"></span></div>
+          <div class="table-scroll"><table class="entry-table"><thead><tr><th>Descrição</th><th>Método</th><th class="num">Valor</th><th>Status</th><th></th></tr></thead><tbody id="tbl-business"></tbody></table></div>
+          <div class="resolved-row" id="resolved-business" style="display:none;"></div>
+          <button type="button" class="addbar" id="addbtn-business" onclick="toggleAddForm('business')" aria-expanded="false" aria-controls="addwrap-business">+ Adicionar despesa de negócio</button>
+          <div class="add-wrap" id="addwrap-business" hidden>
+          <div class="entry-form">
+            <div><label for="biz-desc">Descrição</label><input type="text" id="biz-desc" placeholder="Ex: Anúncio"></div>
+            <div><label for="biz-amount">Valor</label><input type="number" step="0.01" id="biz-amount" placeholder="0,00"></div>
+            <div><label for="biz-method">Método</label><select id="biz-method" onchange="toggleCardSelect('biz')"></select></div>
+            <div id="biz-card-wrap" style="display:none;"><label for="biz-card">Cartão</label><select id="biz-card" class="card-select"></select></div>
+            <div class="btn-wrap"><button class="btn" onclick="addManual('business')">Adicionar</button></div>
+          </div>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -266,13 +292,15 @@
         <h2>Cadastrar novo compromisso</h2>
         <div class="entry-form">
           <div><label for="cm-desc">Descrição</label><input type="text" id="cm-desc" placeholder="Ex: Financiamento do carro / Salário"></div>
-          <div class="narrow"><label for="cm-cat">Categoria</label><select id="cm-cat" onchange="onCommitCategoryChange()"><option value="fixed">Despesa fixa</option><option value="variable">Despesa variável</option><option value="income">Receita</option></select></div>
+          <div class="narrow"><label for="cm-cat">Categoria</label><select id="cm-cat" onchange="onCommitCategoryChange()"><option value="fixed">Despesa fixa</option><option value="variable">Despesa variável</option><option value="business">Despesa de negócio</option><option value="income">Receita</option></select></div>
           <div class="narrow"><label for="cm-amount">Valor</label><input type="number" step="0.01" min="0.01" id="cm-amount" placeholder="0,00"></div>
           <div class="narrow"><label for="cm-type">Tipo</label><select id="cm-type" onchange="toggleCommitFields()"><option value="installment">Parcelado</option><option value="monthly">Mensal contínuo</option></select></div>
         </div>
         <div class="entry-form" id="cm-method-fields">
           <div><label for="cm-method">Método</label><select id="cm-method" onchange="toggleCardSelect('cm')"></select></div>
           <div id="cm-card-wrap" style="display:none;"><label for="cm-card">Cartão</label><select id="cm-card" class="card-select"></select></div>
+          <div id="cm-lancado-wrap" style="display:none;"><label for="cm-lancado">Já lançado na fatura</label>
+            <select id="cm-lancado"><option value="nao">Não — entra como Pendente</option><option value="sim">Sim — já entra como Lançado</option></select></div>
         </div>
         <div class="entry-form" id="cm-installment-fields">
           <div><label for="cm-start">Mês da 1ª parcela</label><input type="month" id="cm-start"></div>
@@ -452,6 +480,19 @@
         <div class="kv"><span>Meses cadastrados</span><span id="info-months"></span></div>
         <div class="kv"><span>Compromissos ativos</span><span id="info-commits"></span></div>
         <div class="kv"><span>Cartões cadastrados</span><span id="info-cards"></span></div>
+      </div>
+
+      <div class="panel" id="conflito-panel" hidden>
+        <h2>Versao guardada por conflito</h2>
+        <p class="panel-hint">Dois aparelhos alteraram os dados antes de conversarem entre si. O app ficou com a versao mais recente e guardou a outra aqui, em vez de descartar.</p>
+        <div class="kv">
+          <span id="conflito-info"></span>
+          <button class="btn secondary" onclick="baixarConflito()" style="flex-shrink:0;">Baixar a versao guardada</button>
+        </div>
+        <div class="kv">
+          <span>Depois de conferir (ou se nao precisar dela), pode descartar.</span>
+          <button class="btn danger" onclick="descartarConflito()" style="flex-shrink:0;">Descartar</button>
+        </div>
       </div>
 
       <div class="panel">

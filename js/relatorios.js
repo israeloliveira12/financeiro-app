@@ -4,7 +4,7 @@ function collectAllData(){
   const entriesFlat = [];
   monthKeys.forEach(k=>{
     const mm = state.months[k];
-    ['income','fixed','variable'].forEach(kind=>{
+    ALL_CATS.forEach(kind=>{
       mm[kind].forEach(e=>{
         entriesFlat.push({
           mes: monthLabel(k),
@@ -138,8 +138,9 @@ function exportPDF(){
       html += `<div class="pr-month-title">${esc(monthLabel(k))}</div>`;
       const all = [
         ...mm.income.map(e=>({...e, tipo:'Receita'})),
-        ...mm.fixed.map(e=>({...e, tipo:'Despesa fixa'})),
-        ...mm.variable.map(e=>({...e, tipo:'Despesa variável'})),
+        ...(mm.fixed||[]).map(e=>({...e, tipo:'Despesa fixa'})),
+        ...(mm.variable||[]).map(e=>({...e, tipo:'Despesa variável'})),
+        ...(mm.business||[]).map(e=>({...e, tipo:'Despesa de negócio'})),
       ];
       if(!all.length){ html += `<p class="pr-empty">Nada lançado.</p>`; return; }
       html += `<table><thead><tr><th>Tipo</th><th>Descrição</th><th>Método</th><th class="num">Valor</th><th>Status</th></tr></thead><tbody>${

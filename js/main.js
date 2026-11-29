@@ -124,10 +124,30 @@ document.addEventListener('keydown', (ev)=>{
 
 /* ================= Inicialização ================= */
 function populateStaticSelects(){
-  ['fix-method','var-method','cm-method'].forEach(id=>{
+  ['fix-method','var-method','biz-method','cm-method'].forEach(id=>{
     document.getElementById(id).innerHTML = methodOptionsHTML('Pix');
   });
 }
+/* ===== Barra lateral recolhida =====
+   Chave GLOBAL, nao localKey(): e preferencia do aparelho, igual ao tema - o
+   mesmo login no PC e no celular pode querer larguras diferentes, e o estado
+   precisa ser aplicado antes de existir sessao. */
+const SIDEBAR_KEY = 'financeiro_sidebar_collapsed';
+function sidebarCollapsed(){ try{ return localStorage.getItem(SIDEBAR_KEY) === '1'; }catch(e){ return false; } }
+function applySidebar(){
+  const app = document.querySelector('.app');
+  if(app) app.classList.toggle('sidebar-collapsed', sidebarCollapsed());
+  const btn = document.getElementById('sidebar-toggle');
+  if(btn){
+    const rot = sidebarCollapsed() ? 'Abrir menu' : 'Recolher menu';
+    btn.setAttribute('aria-label', rot); btn.title = rot;
+  }
+}
+function toggleSidebar(){
+  try{ localStorage.setItem(SIDEBAR_KEY, sidebarCollapsed() ? '0' : '1'); }catch(e){}
+  applySidebar();
+}
+
 function renderAll(){
   renderDashboard();
   renderMes();
@@ -135,6 +155,7 @@ function renderAll(){
   renderCartoes();
   renderAuditoria();
   renderBackupInfo();
+  renderConflitoPanel();
   renderThemeControls();
   refreshCardSelects();
   const emailLbl = document.getElementById('auth-email-label');
@@ -150,6 +171,7 @@ function bootUI(){
   onCommitCategoryChange();
   syncThemeColor();
   restoreAnaliseOpen();
+  applySidebar();
   const lastView = localStorage.getItem(lastViewKey());
   if(lastView && lastView!=='dashboard' && document.getElementById('view-'+lastView)){
     switchView(lastView); // já chama renderAll()

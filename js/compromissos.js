@@ -17,6 +17,10 @@ function addCommitment(){
   if(!desc) return fieldError('cm-desc','Escreva uma descrição para o compromisso.');
   if(!validAmount(amountRaw)) return fieldError('cm-amount','O valor precisa ser maior que zero.');
   const c = { id:uid(), desc, category, amount, type };
+  // Guardado no compromisso (nao no lancamento): e o que faz TODOS os meses,
+  // inclusive os gerados daqui a um ano, ja nascerem Lancado.
+  const lancEl = document.getElementById('cm-lancado');
+  if(category!=='income' && lancEl && lancEl.value==='sim') c.autoLancado = true;
   if(category!=='income'){
     c.method = document.getElementById('cm-method').value;
     c.cardId = c.method==='Cartão de Crédito' ? document.getElementById('cm-card').value : undefined;
@@ -34,17 +38,18 @@ function addCommitment(){
   }
   state.commitments.push(c);
   ['cm-desc','cm-amount'].forEach(id=>document.getElementById(id).value='');
-  const catLabel = {fixed:'despesa fixa',variable:'despesa variável',income:'receita'}[category];
+  const catLabel = CAT_LABEL_UM[category].toLowerCase();
   const typeLabel = type==='installment' ? `parcelado ${c.startNum}/${c.total}` : 'mensal contínuo';
   const methodInfo = category!=='income' ? `, via ${c.method}${c.cardId?' ('+cardName(c.cardId)+')':''}` : '';
-  logAudit('Registro', `Compromisso "${desc}" cadastrado (${catLabel}, ${typeLabel}, ${fmt.format(amount)}${methodInfo}, a partir de ${monthLabel(c.start)}).`);
+  const lancInfo = c.autoLancado ? ' Os lançamentos já entram como "Lançado".' : '';
+  logAudit('Registro', `Compromisso "${desc}" cadastrado (${catLabel}, ${typeLabel}, ${fmt.format(amount)}${methodInfo}, a partir de ${monthLabel(c.start)}).${lancInfo}`);
   save(); renderCompromissos(); renderDashboard();
 }
 function removeCommitment(id){
   const idx = state.commitments.findIndex(c=>c.id===id);
   if(idx===-1) return;
   const [removed] = state.commitments.splice(idx,1);
-  const catLabel = {fixed:'despesa fixa',variable:'despesa variável',income:'receita'}[removed.category];
+  const catLabel = CAT_LABEL_UM[removed.category].toLowerCase();
   logAudit('Exclusão', `Compromisso "${removed.desc}" (${catLabel}, ${fmt.format(removed.amount)}) removido.`);
   save(); renderCompromissos(); renderMes(); renderDashboard();
   showUndoToast(`"${removed.desc}" removido dos compromissos. Lançamentos já criados continuam existindo.`, () => {
@@ -63,7 +68,7 @@ function renderCompromissos(){
       const cur = Math.min(Math.max(c.startNum+diff, c.startNum), c.total);
       progress = `${cur} / ${c.total} parcelas`;
     }
-    const catLabel = {fixed:'Despesa fixa',variable:'Despesa variável',income:'Receita'}[c.category];
+    const catLabel = CAT_LABEL_UM[c.category];
     const methodLabel = c.category==='income' ? '—' : methodDisplay(c);
     if(c.endMonth) progress += ` · encerra após ${monthLabel(c.endMonth)}`;
     if(c.skipMonths && c.skipMonths.length) progress += ` · ${c.skipMonths.length} mês(es) pulado(s)`;
@@ -126,6 +131,11 @@ function openManageModal(id){
   const cardField = c.category==='income' ? '' : `
     <div id="mm-card-wrap" style="display:${isCardMethod?'block':'none'};"><label for="mm-card">Cartão</label><select id="mm-card" class="card-select">${cardOptionsHTML(c.cardId)}</select></div>`;
   const totalField = c.type==='installment' ? `<div class="narrow"><label for="mm-total">Total de parcelas</label><input type="number" id="mm-total" min="1" value="${esc(c.total)}"></div>` : '';
+  /* Existe tambem aqui, e nao so no cadastro, porque compromisso ja cadastrado e
+     justamente o caso doloroso: sem isto so restava entrar mes a mes na mao. Vale
+     para os meses gerados daqui pra frente; os ja existentes nao sao reescritos. */
+  const lancadoField = (c.category!=='income' && isCardMethod) ? `<div class="narrow"><label for="mm-lancado">Novas parcelas entram como</label>
+      <select id="mm-lancado"><option value="nao" ${c.autoLancado?'':'selected'}>Pendente</option><option value="sim" ${c.autoLancado?'selected':''}>Lançado</option></select></div>` : '';
   /* Estorno só faz sentido em compra parcelada no cartão: é o cartão que antecipa
      parcelas e lança crédito na fatura. */
   const estornoSection = (c.type==='installment' && isCardMethod) ? `
@@ -149,6 +159,7 @@ function openManageModal(id){
           <div class="entry-form">
             ${cardField}
             ${totalField}
+            ${lancadoField}
           </div>
           <div class="modal-close-row" style="margin-top:10px;"><button class="btn secondary" onclick="saveBasicCommitment('${esc(c.id)}')">Salvar dados</button></div>
         </div>
@@ -207,7 +218,7 @@ function parcelasParaEstornar(c, fromMonth){
   const out = [];
   Object.keys(state.months).forEach(k=>{
     if(!fromMonth || monthDiff(fromMonth, k) < 0) return;   // anterior ao início: preserva
-    ['fixed','variable'].forEach(cat=>{
+    EXPENSE_CATS.forEach(cat=>{
       (state.months[k][cat]||[]).forEach(e=>{
         if(e.status === 'Pago') return;                      // histórico fechado não muda
         if(e.commitmentId === c.id || re.test(e.desc||'')) out.push({ mes:k, cat, e });
@@ -415,7 +426,7 @@ function aplicarEstorno(id){
 function saveBasicCommitment(id){
   const c = state.commitments.find(x=>x.id===id);
   if(!c) return;
-  const before = { desc:c.desc, method:c.method, cardId:c.cardId, total:c.total };
+  const before = { desc:c.desc, method:c.method, cardId:c.cardId, total:c.total, autoLancado:!!c.autoLancado };
   if(c.type==='installment'){
     const novoTotal = parseInt(document.getElementById('mm-total').value)||c.total;
     if(c.startNum > novoTotal) return fieldError('mm-total', `A parcela inicial (${c.startNum}) não pode ser maior que o total (${novoTotal}).`);
@@ -429,11 +440,14 @@ function saveBasicCommitment(id){
     const totalEl = document.getElementById('mm-total');
     if(totalEl) c.total = parseInt(totalEl.value)||c.total;
   }
+  const lancEl = document.getElementById('mm-lancado');
+  if(lancEl) c.autoLancado = lancEl.value==='sim';
   const diff = auditDiff([
     ['Descrição', before.desc, c.desc],
     c.category!=='income' ? ['Método', before.method||'—', c.method||'—'] : null,
     c.category!=='income' ? ['Cartão', before.cardId?cardName(before.cardId):'—', c.cardId?cardName(c.cardId):'—'] : null,
     c.type==='installment' ? ['Total de parcelas', before.total, c.total] : null,
+    ['Novas parcelas entram como', before.autoLancado?'Lançado':'Pendente', c.autoLancado?'Lançado':'Pendente'],
   ]);
   logAudit('Edição', `Compromisso "${c.desc}" editado${diff ? ' — '+diff : ''}.`);
   save(); renderCompromissos(); renderMes(); renderDashboard();
@@ -452,7 +466,7 @@ function applyBulkAmount(id){
   Object.keys(state.months).forEach(k=>{
     if(monthDiff(k,fromMonth) > 0) return; // mês anterior ao início da alteração: preserva
     const mm = state.months[k];
-    ['income','fixed','variable'].forEach(cat=>{
+    ALL_CATS.forEach(cat=>{
       const e = mm[cat].find(x=>x.commitmentId===id);
       if(!e) return;
       if(e.status==='Pago' || e.status==='Recebido') return; // preserva histórico já concluído
@@ -474,7 +488,7 @@ function stopCommitmentFrom(id){
   Object.keys(state.months).forEach(k=>{
     if(monthDiff(k,stopFrom) > 0) return; // antes do encerramento: mantém
     const mm = state.months[k];
-    ['income','fixed','variable'].forEach(cat=>{
+    ALL_CATS.forEach(cat=>{
       mm[cat] = mm[cat].filter(e=> !(e.commitmentId===id && e.status==='Pendente'));
     });
   });

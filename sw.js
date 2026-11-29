@@ -1,4 +1,4 @@
-const CACHE_NAME = 'financeiro-cache-v16';
+const CACHE_NAME = 'financeiro-cache-v18';
 const FILES_TO_CACHE = [
   './',
   './index.html',

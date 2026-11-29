@@ -240,6 +240,57 @@ Depois do segundo cancelamento em dois meses (um iPhone 17 Pro de R$ 7.615,18 em
 - **Fica em modal próprio, não como seção do "Gerenciar compromisso"** — medido: a prévia de 12 parcelas somava 645px num modal que já tinha cinco seções, e o modal ia a 1400px numa janela de 900px, deixando o botão "Aplicar estorno" fora da tela. O modal próprio usa a classe `has-est`, a mesma cadeia flex do `has-ba`: título, campos e botões sempre visíveis e **uma** barra de rolagem, a da `.est-list`. A cadeia tem que descer por `.est-section` e `.est-preview` também, senão o encolhimento para nelas.
 - **Conferido contra os dados reais**: no modo `antecipar` o estorno do iPhone 17 Pro libera R$ 7.412,30 de limite (10 meses × 634,69 mais a fatura de dezembro inteira) e reproduz a fatura do Picpay linha por linha; no `uma-a-uma` libera os R$ 6.981,59 das 11 parcelas e cada mês fica líquido zero. Desfazer devolve estado, `endMonth` e limite ao valor original nos dois modos. Layout verificado em 1440x900, 375x812 e 320x560, nos dois temas: sem vazamento e sem quebra no meio de número.
 
+## Rodada de novembro/2026 — categoria de negócio, sincronização e sidebar
+
+### Garantias de sincronização (`js/auth.js`)
+
+"Lancei no celular e não estava no PC" acontecia de verdade, em silêncio. Eram **quatro furos somados**, e cada um ganhou a sua trava — mexer em um só não resolve:
+
+1. **O envio é adiado 1,2s (debounce).** Trocar de app ou bloquear a tela congela a página antes do timer disparar. → `flushSync()` no `visibilitychange` e no `pagehide`.
+2. **O retry de 30s morria junto com a página.** → a pendência agora é **gravada no `localStorage`** (`financeiro_synced_<uid>`, o `lastModified` que sabemos estar na nuvem) e sobrevive a reload: `hasUnsent()` é `state.meta.lastModified > syncedTs()`.
+3. **"Quem tem `lastModified` maior vence" apagava a alteração do celular que nunca subiu**, assim que o PC salvasse qualquer coisa depois. → `onAuthenticated` compara **três** pontos (local, nuvem, `syncedTs`); se os dois lados andaram desde o último encontro, fica com o mais novo e **guarda o perdedor** (`guardarConflito`), com painel de recuperação em Configurações que exporta a cópia em `.sql`.
+4. **O PC ficava horas aberto com estado velho em memória** e sobrescrevia o celular no primeiro clique. → `pullIfNewer()` ao voltar o foco e a cada 45s.
+
+- **`temBase` no `onAuthenticated` não é detalhe**: na primeira execução deste código `syncedTs()` é 0 e **tudo** pareceria conflito. Sem essa guarda, todo usuário veria um aviso falso no primeiro login depois do deploy.
+- **Nada de `keepalive` no envio**: o limite dele é 64KB e o estado passa de 400KB. A garantia não é "sempre envia a tempo", é **"nunca perde"**.
+- **O `pullIfNewer` compara só `updated_at` antes de baixar** o JSON inteiro — senão seriam 400KB a cada 45 segundos.
+- **`pushToCloud` só marca como sincronizado o carimbo que de fato subiu**: se o usuário editar durante o envio, `lastModified` muda e a pendência continua de pé.
+- **Faixa `#sync-alert`** aparece só quando a pendência passa de 8s ou o aparelho está offline — no celular o `.sidebar-foot` some por CSS abaixo de 960px e uma falha de envio era invisível. **Não é o chip flutuante permanente que o usuário rejeitou em agosto/2026.** Ela é `position:fixed` porque `.app` é flex (um filho em fluxo viraria uma terceira coluna), e por isso `renderSyncAlert` **empurra o `.app` pela altura medida** — com altura fixa no CSS erraria quando o texto quebra em duas linhas no celular.
+
+### Categoria "Despesas de negócio"
+
+- **É uma despesa como as outras** — soma em `A pagar`, `Saldo do mês`, `caixaEsperado`, limite de cartão e na rosca de saúde. Decisão explícita do usuário: "entra junto, só separa na lista". **Não transformar em bloco separado sem pedido.**
+- **As categorias viraram lista** (`EXPENSE_CATS`, `ALL_CATS`, `CAT_LABEL`, `CAT_LABEL_UM` em `state.js`) em vez de estarem escritas à mão em cada laço. **Categoria nova entra nessas constantes, não em `['income','fixed','variable']` espalhado.**
+- **Todo acesso passa por `expenseEntries(mm)` / `allEntries(mm)` com `|| []`**, e `monthShape(mm)` cria a chave que falta. Mês salvo antes desta mudança não tem `business`: sem isso, um backup antigo quebra o app.
+- `validateBackupShape` **não exige** `business` de propósito, pelo mesmo motivo.
+
+### Mover lançamento de categoria (`aplicarMoverCategoria`, `mes.js`)
+
+- Só entre despesas: trocar receita↔despesa deixaria o lançamento com o sinal errado nas contas.
+- **Pergunta o escopo** quando há parcelas futuras: só este mês, ou este e as seguintes. Irmãs são achadas por `commitmentId` quando existe, senão pela descrição **sem o "N/M" do fim** (`baseDesc`). Varre só `Object.keys(state.months)`, **nunca `ensureMonth`** — mesma razão do `sameNameEntries`.
+- **O caso perigoso é o lançamento que vem de compromisso**, e cada escopo precisa de um tratamento diferente:
+  - escopo **todas** → muda também `commit.category`, senão `ensureMonth` continuaria gerando as próximas parcelas na categoria velha;
+  - escopo **uma** → remove o `commitmentId` da linha movida **e** põe o mês em `skipMonths`. Sem o `skipMonths`, o próximo render recria uma cópia na categoria antiga e o mês passa a ter a despesa **duas vezes**.
+- Desfazer de 7s restaura meses, `category` do compromisso e o `skipMonths` adicionado.
+
+### Compromisso no cartão já nasce "Lançado"
+
+- `c.autoLancado` (no **compromisso**, não no lançamento) faz `ensureMonth` criar a entrada como `Lançado` em todos os meses, inclusive os gerados daqui a um ano. Existe pro caso real de parcelar em 12x e ter que entrar em doze meses só pra marcar cada parcela.
+- **Só vale no Cartão de Crédito**: "Lançado" é o status entre Pendente e Pago que existe para fatura. O campo some quando o método é outro.
+- Está no cadastro **e** no modal de gerenciar, porque compromisso já cadastrado é justamente o caso doloroso. Vale para os meses gerados daqui pra frente; os já existentes não são reescritos.
+
+### Barra lateral recolhível
+
+- Chave **global** `financeiro_sidebar_collapsed`, **não** `localKey()` — é preferência do aparelho, mesmo racional do tema.
+- Recolhida, a barra vai a `width:0` e some; não vira tira de ícones (o app já tem a barra inferior no celular, e meia-barra no desktop só comeria espaço). O botão `.sidebar-reopen` é o único caminho de volta — **não remover**.
+- No celular o controle fica escondido: a barra lateral já não aparece lá.
+
+### O Mensal com 4 colunas
+
+- `.cols4` usa **`minmax(0,1fr)`**, não `1fr`: com `1fr` a coluna não encolhe abaixo do `min-content` da tabela e a 4ª vazava pra fora da tela (medido: borda em 1794px numa janela de 1680).
+- **Com 4 colunas cada uma fica com ~245px úteis e a tabela precisa de 313 a 423px** — medido, as quatro rolavam na horizontal e a coluna **Status**, a que mais recebe clique, ficava cortada. A coluna estreita passou a usar o **cartão empilhado** que o celular já usa, via `@container (max-width:420px)` com `container-type:inline-size` no `.cols4 > .panel`. O corte em 420px é deliberado: abaixo de 1400px a grade cai pra 2 colunas, cada uma passa de 500px e a tabela normal volta.
+- Testado em 1680/1500/1440/1366/375/320, nos dois temas: zero vazamento, zero rolagem horizontal, nenhuma palavra maior que a coluna.
+
 ## Pendências / ideias para o futuro (mencionadas ao usuário, não implementadas)
 
 - Otimizar performance para quando houver anos de dados acumulados (hoje tudo re-renderiza por completo a cada clique — funciona bem em escala pequena/média).
