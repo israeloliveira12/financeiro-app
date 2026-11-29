@@ -288,8 +288,16 @@ Depois do segundo cancelamento em dois meses (um iPhone 17 Pro de R$ 7.615,18 em
 ### O Mensal com 4 colunas
 
 - `.cols4` usa **`minmax(0,1fr)`**, não `1fr`: com `1fr` a coluna não encolhe abaixo do `min-content` da tabela e a 4ª vazava pra fora da tela (medido: borda em 1794px numa janela de 1680).
-- **Com 4 colunas cada uma fica com ~245px úteis e a tabela precisa de 313 a 423px** — medido, as quatro rolavam na horizontal e a coluna **Status**, a que mais recebe clique, ficava cortada. A coluna estreita passou a usar o **cartão empilhado** que o celular já usa, via `@container (max-width:420px)` com `container-type:inline-size` no `.cols4 > .panel`. O corte em 420px é deliberado: abaixo de 1400px a grade cai pra 2 colunas, cada uma passa de 500px e a tabela normal volta.
-- Testado em 1680/1500/1440/1366/375/320, nos dois temas: zero vazamento, zero rolagem horizontal, nenhuma palavra maior que a coluna.
+- **Com 4 colunas cada uma fica com ~245-330px úteis e a tabela precisa de 313 a 423px** — medido, as quatro rolavam na horizontal e a coluna **Status**, a que mais recebe clique, ficava cortada. A primeira tentativa foi o **cartão empilhado** do celular, e **o usuário recusou**: ele quer tabela, adaptando-se ao zoom/largura "mesmo que isso signifique diminuir a fonte". **Não reintroduzir o empilhado no desktop.**
+- A solução tem quatro partes, e tirar qualquer uma traz o corte de volta:
+  1. **`@container` e não `@media`** (`container-type:inline-size` no `.cols4 > .panel`): é o que faz a tabela responder também ao **zoom do navegador**, porque o zoom muda a largura em px do container.
+  2. **Fonte em `clamp(8.5px, 3.4cqi, 12.5px)`** — encolhe junto com a coluna, com piso legível e teto no tamanho normal.
+  3. **`table-layout:fixed` com larguras em %** (29/16/26/18/11 na tabela com Método; 40/28/21/11 na de receitas). Com `auto` a largura mínima da tabela é a soma do `min-content` das colunas, e sobrava sempre uma ponta de 8-16px **cortando a coluna de ações**. Com `fixed` a tabela é exatamente 100% do container e nada vaza. O **Valor leva a maior fatia proporcional** porque é o único que não pode quebrar no meio (bugs 9 e 21).
+  4. **Só o nome do cartão é truncado** (`text-overflow:ellipsis` na coluna Método). É seguro: o ponto colorido já identifica o cartão. Número nunca é truncado.
+- **O bloco está dentro de `@media (min-width:641px)` de propósito**: abaixo de 640px a tabela já vira cartão empilhado pela regra antiga do app, e sem essa trava a regra de container pegava o celular e encolhia a fonte de 13,5 para 10,5px sem motivo.
+- **Recolher a barra lateral é o ajuste fino da legibilidade**, e por isso `.app.sidebar-collapsed .main` tem **`max-width:none`**: sem isso o `.main` continuava batendo no teto de 1520px e os 222px liberados morriam na margem, sem alargar coluna nenhuma. Medido a 1920px: aberta a fonte fica em 10,5px, recolhida volta aos **12,5px cheios**. A 1680px: 9,9 → 11,6px.
+- Testado em 1920/1680/1600/1440/1280/375/320, nos dois temas e nos dois estados da barra: zero vazamento, zero rolagem de página, nenhum valor truncado. Sobra 1px de arredondamento em algumas colunas, sem efeito visível.
+- **Ao medir isso com o painel do navegador em segundo plano, lembre que transições CSS não avançam**: a barra parecia travada em 222px por causa do `transition:width .16s`, não por bug. Zerar a transição antes de medir.
 
 ## Pendências / ideias para o futuro (mencionadas ao usuário, não implementadas)
 

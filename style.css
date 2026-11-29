@@ -294,7 +294,7 @@ label.em-pick input{width:auto;margin:0;}
 .app.sidebar-collapsed .sidebar-reopen{display:flex;align-items:center;justify-content:center;
   position:fixed;top:14px;left:12px;z-index:60;width:32px;height:32px;border-radius:9px;
   background:var(--panel);border:1px solid var(--line);color:var(--ink);cursor:pointer;box-shadow:var(--shadow);}
-.app.sidebar-collapsed .main{padding-left:56px;}
+.app.sidebar-collapsed .main{padding-left:56px;max-width:none;}
 @media (max-width:960px){
   /* No celular a barra lateral ja nao aparece: o controle nao faz sentido ali. */
   .sidebar-toggle,.sidebar-reopen{display:none !important;}
@@ -406,27 +406,62 @@ label.em-pick input{width:auto;margin:0;}
 .cols4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;align-items:start;}
 @media (max-width:1400px){ .cols4{grid-template-columns:repeat(2,minmax(0,1fr));} }
 
-/* Com 4 colunas lado a lado cada uma fica com ~245px uteis, e a tabela precisa de
-   313 a 423px: medido, as QUATRO rolavam na horizontal e a coluna Status - a que
-   mais recebe clique - ficava cortada. Em vez de rolagem lateral, a coluna
-   estreita usa o mesmo cartao empilhado que o celular ja usa, via container
-   query (mesmo recurso que a .fatura-list). O corte em 420px e deliberado: com
-   2 colunas cada uma passa de 500px e a tabela normal volta. */
+/* Com 4 colunas lado a lado cada uma fica com ~245px uteis, e a tabela no tamanho
+   normal precisa de 313 a 423px: medido, as QUATRO rolavam na horizontal e a
+   coluna Status - a que mais recebe clique - ficava cortada.
+
+   O gargalo nao e a fonte, sao 224px de LARGURA FIXA (Metodo 98 + Status 82 +
+   acoes 44) num espaco de 245. Entao, em coluna estreita, as larguras fixas sao
+   soltas e a tabela encolhe de verdade: fonte, espacamento e selo acompanham a
+   largura da coluna em `cqi` (1cqi = 1% da largura do container), com `clamp`
+   segurando um piso legivel e o teto do tamanho normal.
+
+   Usar container query e nao media query e o que faz isso responder tambem ao
+   ZOOM do navegador: o zoom muda a largura em px do container e a conta refaz
+   sozinha, sem degrau. O cartao empilhado foi tentado antes e o usuario recusou. */
 .cols4 > .panel{container-type:inline-size;}
-@container (max-width:420px){
-  .table-scroll table{width:100%;}
-  .table-scroll thead{display:none;}
-  .table-scroll tr{display:block;border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:10px;}
-  .table-scroll tr:last-child{margin-bottom:0;}
-  .table-scroll td{display:flex;justify-content:space-between;align-items:center;gap:10px;border-bottom:1px solid var(--line-soft);padding:7px 0;text-align:right;white-space:normal;width:auto !important;}
-  .table-scroll td:last-child{border-bottom:none;}
-  .table-scroll td::before{content:attr(data-label);font-size:10px;text-transform:uppercase;letter-spacing:.3px;color:var(--ink-soft);font-weight:600;text-align:left;flex-shrink:0;}
-  .table-scroll td:first-child{display:block;text-align:left;font-weight:600;padding-bottom:8px;}
-  .table-scroll td:first-child::before{content:none;}
-  .table-scroll td.row-actions{justify-content:flex-end;}
-  .table-scroll td.row-actions::before{content:none;}
-  .table-scroll .badge{min-width:0;}
+/* Envolvido num media query de desktop de proposito: abaixo de 640px a tabela ja
+   vira cartao empilhado (regra antiga do app) e a coluna ocupa a largura toda da
+   tela. Sem esta trava a regra de container tambem pegava o celular e encolhia a
+   fonte de 13,5 pra 10,5 sem motivo nenhum. */
+@media (min-width:641px){
+  @container (max-width:460px){
+    .table-scroll{overflow-x:visible;}
+    /* `table-layout:fixed` e o que GARANTE o encaixe: com `auto` a largura minima da
+       tabela e a soma do min-content das colunas, e sobrava sempre uma ponta de
+       8-16px cortando a coluna de acoes. Com `fixed` + proporcoes, a tabela e
+       exatamente 100% do container e nada vaza. */
+    .cols4 .table-scroll table{width:100%;table-layout:fixed;font-size:clamp(8.5px,3.4cqi,12.5px);}
+    .cols4 .entry-table th,.cols4 .entry-table td,
+    .cols4 .entry-table-simple th,.cols4 .entry-table-simple td{
+      padding-left:clamp(2px,1.1cqi,10px);padding-right:clamp(2px,1.1cqi,10px);
+      white-space:normal;overflow-wrap:anywhere;}
+    /* Descricao / Metodo / Valor / Status / acoes. O Valor leva a maior fatia
+       proporcional porque e o unico que NAO pode quebrar no meio (bug 9 e 21). */
+    .cols4 .entry-table th:nth-child(1),.cols4 .entry-table td:nth-child(1){width:29% !important;}
+    .cols4 .entry-table th:nth-child(2),.cols4 .entry-table td:nth-child(2){width:16% !important;}
+    .cols4 .entry-table th:nth-child(3),.cols4 .entry-table td:nth-child(3){width:26% !important;}
+    .cols4 .entry-table th:nth-child(4),.cols4 .entry-table td:nth-child(4){width:18% !important;}
+    .cols4 .entry-table th:nth-child(5),.cols4 .entry-table td:nth-child(5){width:11% !important;}
+    /* A tabela de receitas tem uma coluna a menos (sem Metodo). */
+    .cols4 .entry-table-simple th:nth-child(1),.cols4 .entry-table-simple td:nth-child(1){width:40% !important;}
+    .cols4 .entry-table-simple th:nth-child(2),.cols4 .entry-table-simple td:nth-child(2){width:28% !important;}
+    .cols4 .entry-table-simple th:nth-child(3),.cols4 .entry-table-simple td:nth-child(3){width:21% !important;}
+    .cols4 .entry-table-simple th:nth-child(4),.cols4 .entry-table-simple td:nth-child(4){width:11% !important;}
+    .cols4 .entry-table td.num,.cols4 .entry-table-simple td.num{white-space:nowrap;}
+    .cols4 .table-scroll th{font-size:clamp(8.5px,3.2cqi,10.5px);}
+    .cols4 .table-scroll .badge{font-size:clamp(8.5px,3.3cqi,11px);padding:clamp(1px,.8cqi,4px) clamp(3px,1.6cqi,9px);min-width:0;}
+    .cols4 .table-scroll .row-actions{white-space:nowrap;padding-left:0 !important;padding-right:0 !important;}
+    .cols4 .table-scroll .row-actions button,.cols4 .table-scroll .row-actions a{padding:clamp(1px,.7cqi,5px);}
+    .cols4 .table-scroll .row-actions svg{width:clamp(11px,4.2cqi,16px);height:clamp(11px,4.2cqi,16px);}
+    /* O nome do cartao e a unica coisa que ainda nao cabia. Truncar ele e seguro:
+       o ponto colorido ja identifica o cartao e o nome completo fica no title.
+       Numero nunca e truncado (bugs 9 e 21) - so este rotulo. */
+    .cols4 .entry-table td:nth-child(2){white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+    .cols4 .tag-commit{font-size:clamp(7.5px,2.9cqi,9.5px);}
+  }
 }
+
 .section-title{display:flex;justify-content:space-between;align-items:baseline;gap:10px;}
 .section-title h2{margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .section-total{font-family:var(--mono);font-weight:600;font-size:13.5px;white-space:nowrap;flex-shrink:0;}
