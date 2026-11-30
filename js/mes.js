@@ -41,6 +41,33 @@ function setMesFiltro(v){
   document.querySelectorAll('#mes-filtro-toggle button').forEach(b=>b.classList.toggle('active', b.dataset.filtro===v));
   renderMes();
 }
+
+/* ===== Escala da "Analise do mes" =====
+   As tabelas das 4 colunas encolhem por container query (ate ~9px numa coluna de
+   270px), mas a secao de analise ocupa a largura toda: ela nao tem motivo pra
+   encolher sozinha e ficava 1,7x maior que o resto da tela - o usuario reclamou
+   de "desproporcional".
+
+   Nao da pra resolver so com container query: o container dela e largo, entao
+   nenhuma regra baseada na PROPRIA largura dispararia. O que se quer e a mesma
+   PROPORCAO da tabela, entao o fator e lido da tabela ja renderizada e aplicado
+   com `zoom`, que reflui o conteudo (ao contrario de `transform:scale`, que
+   encolheria deixando o buraco do tamanho original).
+
+   12.5px e o teto do clamp da tabela, ou seja, o tamanho "natural". Fator >= 1
+   limpa o zoom: e o caso do celular (tabela empilhada em 13,5px) e o das 2
+   colunas largas, onde a tabela ja esta no tamanho cheio. */
+function syncAnaliseScale(){
+  const sec = document.querySelector('details.mes-analise');
+  if(!sec) return;
+  const tb = document.querySelector('.cols4 table');
+  if(!tb){ sec.style.zoom = ''; return; }
+  const fator = parseFloat(getComputedStyle(tb).fontSize) / 12.5;
+  sec.style.zoom = (!isFinite(fator) || fator >= 0.995) ? '' : fator.toFixed(3);
+}
+// Largura muda com redimensionar E com zoom do navegador; os dois disparam resize.
+window.addEventListener('resize', syncAnaliseScale);
+
 function renderMes(){
   document.getElementById('mes-label').textContent = monthLabel(currentMonth);
   const t = monthTotals(currentMonth);
@@ -79,6 +106,7 @@ function renderMes(){
   document.getElementById('tot-business').textContent = fmt.format(sumEntries(mm.business || []));
   refreshCardSelects();
   setMesSection(mesSection);
+  syncAnaliseScale();
 }
 let mesSection = 'receitas';
 function setMesSection(section){
